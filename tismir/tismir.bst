@@ -233,39 +233,74 @@ FUNCTION {emphasize}
 
 INTEGERS { nameptr namesleft numnames }
 
-FUNCTION {format.names}
+STRINGS { name.fmt two.sep }
+
+% Names joined as "A", "A, and B" (two.sep), "A, B, and C" (APA, as used
+% by TISMIR).
+% More than 20 names: the first 19, an ellipsis and the last name.
+% The name format is taken from name.fmt.
+FUNCTION {format.names.fmt}
 { 's :=
   #1 'nameptr :=
   s num.names$ 'numnames :=
   numnames 'namesleft :=
     { namesleft #0 > }
-    { s nameptr "{vv~}{ll}{, jj}{, f.}" format.name$ 't :=   % last name first
+    { s nameptr name.fmt format.name$ 't :=
       nameptr #1 >
 	{ namesleft #1 >
 	    { ", " * t * }
-	    { numnames #2 >
-		{ "," * }
-		'skip$
-	      if$
-	      t "others" =
-		{ " et~al." * }
-		{ " and " * t * }
+	    { t "others" =
+		{ numnames #2 >
+		    { "," * }
+		    'skip$
+		  if$
+		  " et~al." *
+		}
+		{ numnames #20 >
+		    { ", \ensuremath{\cdots}\ " * t * }
+		    { numnames #2 =
+			{ two.sep * t * }
+			{ ", and " * t * }
+		      if$
+		    }
+		  if$
+		}
 	      if$
 	    }
 	  if$
 	}
 	't
       if$
-      nameptr #1 + 'nameptr :=
-      namesleft #1 - 'namesleft :=
+      numnames #20 > nameptr #19 = and
+	{ numnames 'nameptr :=
+	  #1 'namesleft :=
+	}
+	{ nameptr #1 + 'nameptr :=
+	  namesleft #1 - 'namesleft :=
+	}
+      if$
     }
   while$
+}
+
+% last name first: "Bach, J. S."
+FUNCTION {format.names}
+{ "{vv~}{ll}{, jj}{, f.}" 'name.fmt :=
+  ", and " 'two.sep :=
+  format.names.fmt
+}
+
+FUNCTION {bold}
+{ duplicate$ empty$
+    { pop$ "" }
+    { "{\bfseries " swap$ * "}" * }
+  if$
 }
 
 FUNCTION {format.authors}
 { author empty$
     { "" }
-    { author format.names }
+    { author format.names bold }
   if$
 }
 
@@ -276,16 +311,25 @@ FUNCTION {format.key}			% this function is just for apalike
   if$
 }
 
+FUNCTION {editors.abbrv}
+{ editor num.names$ #1 >
+    { " (Eds.)" }
+    { " (Ed.)" }
+  if$
+}
+
 FUNCTION {format.editors}
 { editor empty$
     { "" }
-    { editor format.names
-      editor num.names$ #1 >
-	{ ", editors" * }
-	{ ", editor" * }
-      if$
-    }
+    { editor format.names bold editors.abbrv * }
   if$
+}
+
+% initials first: "J. S. Bach (Ed.)"
+FUNCTION {format.in.editors}
+{ "{f.~}{vv~}{ll}{, jj}" 'name.fmt :=
+  " and " 'two.sep :=
+  editor format.names.fmt editors.abbrv *
 }
 
 FUNCTION {format.title}
@@ -417,7 +461,7 @@ FUNCTION {format.pages}
 }
 
 FUNCTION {format.vol.num.pages}
-{ volume field.or.null
+{ volume emphasize
   number empty$
     'skip$
     { "(" number * ")" * *
@@ -430,8 +474,8 @@ FUNCTION {format.vol.num.pages}
   pages empty$
     'skip$
     { duplicate$ empty$
-	{ pop$ format.pages }
-	{ ":" * pages n.dashify * }
+	{ pop$ pages n.dashify }
+	{ ", " * pages n.dashify * }
       if$
     }
   if$
@@ -453,13 +497,38 @@ FUNCTION {format.chapter.pages}
   if$
 }
 
+% "(Vol. 2, pp. 10–20)" for a part of a book or proceedings
+FUNCTION {format.vol.pages.paren}
+{ volume empty$
+    { "" }
+    { "Vol.~" volume * }
+  if$
+  pages empty$
+    'skip$
+    { duplicate$ empty$
+	'skip$
+	{ ", " * }
+      if$
+      pages multi.page.check
+	{ "pp.~" pages n.dashify * * }
+	{ "p.~" pages * * }
+      if$
+    }
+  if$
+  duplicate$ empty$
+    'skip$
+    { " (" swap$ * ")" * }
+  if$
+}
+
 FUNCTION {format.in.ed.booktitle}
 { booktitle empty$
     { "" }
     { editor empty$
 	{ "In " booktitle emphasize * }
-	{ "In " format.editors * ", " * booktitle emphasize * }
+	{ "In " format.in.editors * ", " * booktitle emphasize * }
       if$
+      format.vol.pages.paren *
     }
   if$
 }
@@ -506,17 +575,48 @@ FUNCTION {format.incoll.inproc.crossref}
   " \cite{" * crossref * "}" *
 }
 
+STRINGS { doi.str }
+INTEGERS { doi.len }
+
+% doi.str := doi.str without the leading prefix of length #1, if it is #2
+FUNCTION {strip.doi.prefix}
+{ 't :=
+  'doi.len :=
+  doi.str #1 doi.len substring$ t =
+    { doi.str doi.len #1 + global.max$ substring$ 'doi.str := }
+    'skip$
+  if$
+}
+
+% DOI printed bare ("10.1111/jpms.12065", as in the published articles) and
+% linked to https://doi.org/<doi>. The doi field may be a bare DOI or already
+% carry a resolver prefix / "doi:".
 FUNCTION {format.doi}
 { doi empty$
     { "" }
-    { newline$ "https://doi.org/" doi * }
+    { doi 'doi.str :=
+      #16 "https://doi.org/" strip.doi.prefix
+      #15 "http://doi.org/" strip.doi.prefix
+      #19 "https://dx.doi.org/" strip.doi.prefix
+      #18 "http://dx.doi.org/" strip.doi.prefix
+      #4 "doi:" strip.doi.prefix
+      #4 "DOI:" strip.doi.prefix
+      "\href{https://doi.org/" doi.str * "}{\nolinkurl{" * doi.str * "}}" *
+    }
   if$
 }
 
 FUNCTION {format.url}
 { url empty$
     { "" }
-    { url * }
+    { "\url{" url * "}" * }
+  if$
+}
+
+FUNCTION {format.doi.url}
+{ doi empty$
+    'format.url
+    'format.doi
   if$
 }
 
@@ -538,7 +638,7 @@ FUNCTION {article}
     }
   if$
   new.block
-  format.doi output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -549,12 +649,7 @@ FUNCTION {book}
     { format.editors "author and editor" output.check
       editor format.key output
     }
-    { format.authors output.nonnull
-      crossref missing$
-	{ "author and editor" editor either.or.check }
-	'skip$
-      if$
-    }
+    { format.authors output.nonnull }	% an editor given as well is ignored
   if$
   output.year.check				% special for apalike
   new.block
@@ -573,7 +668,7 @@ FUNCTION {book}
   if$
   format.edition output
   new.block
-  format.doi output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -589,7 +684,7 @@ FUNCTION {booklet}
   howpublished output
   address output
   new.block
-  format.doi output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -600,12 +695,7 @@ FUNCTION {inbook}
     { format.editors "author and editor" output.check
       editor format.key output
     }
-    { format.authors output.nonnull
-      crossref missing$
-	{ "author and editor" editor either.or.check }
-	'skip$
-      if$
-    }
+    { format.authors output.nonnull }	% an editor given as well is ignored
   if$
   output.year.check				% special for apalike
   new.block
@@ -626,7 +716,7 @@ FUNCTION {inbook}
   if$
   format.edition output
   new.block
-  format.doi output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -641,9 +731,11 @@ FUNCTION {incollection}
   new.block
   crossref missing$
     { format.in.ed.booktitle "booktitle" output.check
-      format.bvolume output
       format.number.series output
-      format.chapter.pages output
+      chapter empty$
+	'skip$
+	{ format.chapter.pages output }
+      if$
       new.sentence
       publisher "publisher" output.check
       address output
@@ -654,7 +746,7 @@ FUNCTION {incollection}
     }
   if$
   new.block
-  format.doi output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -665,24 +757,22 @@ FUNCTION {inproceedings}
   author format.key output				% special for
   output.year.check					% apalike
   new.block
-  format.title "title" output.check
+  format.title emphasize "title" output.check
   new.block
   crossref missing$
     { format.in.ed.booktitle "booktitle" output.check
-      format.bvolume output
       format.number.series output
-      format.pages output
-      address output					% for apalike
-      new.sentence					% there's no year
-      organization output				% here so things
-      publisher output					% are simpler
+      new.sentence
+      address output
+      organization output
+      publisher output
     }
     { format.incoll.inproc.crossref output.nonnull
       format.pages output
     }
   if$
   new.block
-  format.doi output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -701,7 +791,7 @@ FUNCTION {manual}
   address output
   format.edition output
   new.block
-  format.doi output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -718,6 +808,7 @@ FUNCTION {mastersthesis}
   school "school" output.check
   address output
   new.block
+  format.doi.url output
   note output
   fin.entry
 }
@@ -731,7 +822,9 @@ FUNCTION {misc}
   format.title output
   new.block
   howpublished output
+  publisher output
   new.block
+  format.doi.url output
   note output
   fin.entry
 }
@@ -742,13 +835,13 @@ FUNCTION {phdthesis}
   author format.key output				% special for
   output.year.check					% apalike
   new.block
-  format.btitle "title" output.check
+  format.title "title" output.check
   new.block
-  "PhD thesis" format.thesis.type output.nonnull
+  "Doctoral dissertation" format.thesis.type output.nonnull
   school "school" output.check
   address output
   new.block
-  format.doi output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -767,7 +860,7 @@ FUNCTION {proceedings}
   organization output				% a nonempty organization
   publisher output				% here
   new.block
-  format.doi output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -784,9 +877,7 @@ FUNCTION {techreport}
   institution "institution" output.check
   address output
   new.block
-  format.doi output
-  new.block
-  format.url output
+  format.doi.url output
   note output
   fin.entry
 }
@@ -799,7 +890,7 @@ FUNCTION {unpublished}
   new.block
   format.title "title" output.check
   new.block
-  format.doi output
+  format.doi.url output
   note "note" output.check
   fin.entry
 }
